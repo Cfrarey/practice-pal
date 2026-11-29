@@ -65,7 +65,7 @@ function HomeAdminRecovery({onClose}) {
   const [email,setEmail]=useState(''),[code,setCode]=useState(''),[sent,setSent]=useState(false),[parent,setParent]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[done,setDone]=useState(false);
   const [client]=useState(()=>createClient(import.meta.env.VITE_SUPABASE_URL,import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false,storageKey:'pp-admin-recovery'}}));
   async function submit(e){e.preventDefault();setBusy(true);setMessage('');try{
-    if(!sent){const {error:sendError}=await client.auth.signInWithOtp({email:email.trim(),options:{shouldCreateUser:false}});if(sendError)throw sendError;setSent(true);setMessage('If the account is eligible, check its email for a verification code.');}
+    if(!sent){await client.auth.signInWithOtp({email:email.trim(),options:{shouldCreateUser:false}});setSent(true);setMessage('If the account is eligible, check its email for a verification code.');}
     else {const {error}=await client.auth.verifyOtp({email:email.trim(),token:code.trim(),type:'email'});if(error)throw error;
       const result=await client.rpc('practice_pal_home_admin_recovery',{p_parent:parent});if(result.error)throw result.error;
       setDone(true);setMessage('Recovery completed. Sign in again with your existing family password and create new passwords.');}
@@ -73,24 +73,24 @@ function HomeAdminRecovery({onClose}) {
   return <main style={style.page}><section style={{...style.card,maxWidth:460,margin:'40px auto'}}><h1>Administrator Recovery</h1><p>For registered platform administrators only. Verify your email to reset your own administrator password.</p>{!done&&<form onSubmit={submit}><FormField id="recoverEmail" label="Administrator email"><input id="recoverEmail" type="email" required disabled={sent||busy} value={email} onChange={e=>setEmail(e.target.value)} style={style.input}/></FormField>{sent&&<><FormField id="recoverCode" label="Email verification code"><input id="recoverCode" required autoComplete="one-time-code" inputMode="numeric" value={code} onChange={e=>setCode(e.target.value)} style={style.input}/></FormField><label><input type="checkbox" checked={parent} onChange={e=>setParent(e.target.checked)}/> Also reset Parent Mode for my own family</label><p>Existing unlock sessions will be revoked.</p></>}<button disabled={busy} style={style.button}>{sent?'Verify and reset':'Send verification code'}</button></form>}{message&&<p role="status">{message}</p>}<button disabled={busy} style={style.secondary} onClick={onClose}>Back to sign in</button></section></main>;
 }
 
-function HomeFamilyRecovery({onClose}) {
-  const [email,setEmail]=useState(''),[code,setCode]=useState(''),[password,setPassword]=useState(''),[confirm,setConfirm]=useState(''),[sent,setSent]=useState(false),[busy,setBusy]=useState(false),[done,setDone]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState('');
-  const [client]=useState(()=>createClient(import.meta.env.VITE_SUPABASE_URL,import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false,storageKey:'pp-family-recovery'}}));
-  const [nextSend,setNextSend]=useState(0);
-  async function requestCode(){
-    if(busy||Date.now()<nextSend)return;
-    setBusy(true);setError('');setMessage('');
-    try {
-      const {error:e}=await client.auth.signInWithOtp({email:email.trim(),options:{shouldCreateUser:false}});
-      if(e){if(e.status===429)throw new Error('Please wait before requesting another code.');if(e.code==='email_provider_disabled')throw new Error('Email verification is unavailable. Contact support.');if(e.status>=500)throw new Error('Email service unavailable. Please try again later.');}
-      setSent(true);setCode('');setNextSend(Date.now()+60000);setMessage('If this email is eligible, a verification code will be sent. Check your inbox and spam folder.');
-    }catch(e){setError(e.message||'Unable to request a code. Try again later.');}finally{setBusy(false);}
-  }
-  async function submit(e){e.preventDefault();if(!sent){await requestCode();return;}if(password!==confirm){setError('Passwords do not match.');return;}if(password.length<12||password.length>128){setError('Use 12 to 128 characters.');return;}setBusy(true);setError('');setMessage('');
-    try {
-      const {data,error:verifyError}=await client.auth.verifyOtp({email:email.trim(),token:code.trim(),type:'email'});
-      if(verifyError||!data.session)throw new Error('Verification failed. Check your code or request a new one.');
-      const {error:updateError}=await client.auth.updateUser({password});
-      if(updateError){setCode('');throw new Error('Password could not be updated. Choose a different password and request a fresh verification code.');}
-      setDone(true);setPassword('');setConfirm('');setCode('');setMessage('Your family login password has been changed. Return to sign in with your new password.');
-    }catch(e){setError(e.message||'Recovery could not be completed.');}finally{try{await client.auth.signOut({scope:'local'});}finally{setBusy(false);}}
+export default function App() {
+  const [theme,setTheme]=useState(()=>{try{return localStorage.getItem('practice_pal_theme')==='dark'?'dark':'light';}catch{return 'light';}});
+  useEffect(()=>{let el=document.getElementById('practice-pal-theme-css');if(!el){el=document.createElement('style');el.id='practice-pal-theme-css';document.head.appendChild(el);}el.textContent=themeCss;document.documentElement.dataset.practicePalTheme=theme;try{localStorage.setItem('practice_pal_theme',theme);}catch{}},[theme]);
+  const themeButton=<button type="button" style={style.secondary} onClick={()=>setTheme(v=>v==='dark'?'light':'dark')}>{theme==='dark'?'☀️ Light Mode':'🌙 Dark Mode'}</button>;
+  const [homeRecovery,setHomeRecovery]=useState(false);
+  const [session,setSession]=useState(null),[authLoading,setAuthLoading]=useState(true);
+  const [activationSetup,setActivationSetup]=useState(false),[activationCode,setActivationCode]=useState(''),[activationError,setActivationError]=useState('');
+  const [registerMode,setRegisterMode]=useState(false),[registerEmail,setRegisterEmail]=useState(''),[registerPassword,setRegisterPassword]=useState(''),[registerMessage,setRegisterMessage]=useState('');
+  const [issuedCode,setIssuedCode]=useState('');
+  const [platformAdmin,setPlatformAdmin]=useState(false),[adminView,setAdminView]=useState(false),[adminData,setAdminData]=useState(null),[adminError,setAdminError]=useState(''),[adminBusy,setAdminBusy]=useState(false);
+  const [adminUnlocked,setAdminUnlocked]=useState(false),[adminConfigured,setAdminConfigured]=useState(null),[adminPassword,setAdminPassword]=useState(''),[adminConfirm,setAdminConfirm]=useState('');
+  const [newInviteEmail,setNewInviteEmail]=useState(''),[newInviteFamily,setNewInviteFamily]=useState('');
+  const [managedFamily,setManagedFamily]=useState(''),[managedStudents,setManagedStudents]=useState([]),[recoveryMessage,setRecoveryMessage]=useState('');
+  const [familyDetail,setFamilyDetail]=useState(null),[familyForm,setFamilyForm]=useState({}),[familyAction,setFamilyAction]=useState(''),[familySearch,setFamilySearch]=useState('');
+  const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[authError,setAuthError]=useState('');
+  const [familyId,setFamilyId]=useState(null),[familyLoading,setFamilyLoading]=useState(false),[familyError,setFamilyError]=useState('');
+  const [students,setStudents]=useState([]),[sessions,setSessions]=useState([]),[dataLoading,setDataLoading]=useState(false);
+  const [studentError,setStudentError]=useState(''),[sessionError,setSessionError]=useState(''),[notice,setNotice]=useState('');
+  const [tab,setTab]=useState('dashboard'),[busy,setBusy]=useState(false);
+  const [screen,setScreen]=useState(() => { try { return sessionStorage.getItem('practice_pal_roster') ? 'splash' : 'family-login'; } catch { return 'family-login'; } });
+  const [transitioning,setTransitioning]=useState(false);
