@@ -61,10 +61,23 @@ const themeCss = `
 :root[data-practice-pal-theme=dark] input,:root[data-practice-pal-theme=dark] select,:root[data-practice-pal-theme=dark] textarea{color:var(--pp-text);background:var(--pp-surface);border-color:var(--pp-border)}
 :root[data-practice-pal-theme=dark] input::placeholder,:root[data-practice-pal-theme=dark] textarea::placeholder{color:var(--pp-muted)}
 `;
+function HomeAdminRecovery({onClose}) {
+  const [email,setEmail]=useState(''),[code,setCode]=useState(''),[sent,setSent]=useState(false),[parent,setParent]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[done,setDone]=useState(false);
+  const [client]=useState(()=>createClient(import.meta.env.VITE_SUPABASE_URL,import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false,storageKey:'pp-admin-recovery'}}));
+  async function submit(e){e.preventDefault();setBusy(true);setMessage('');try{
+    if(!sent){await client.auth.signInWithOtp({email:email.trim(),options:{shouldCreateUser:false}});setSent(true);setMessage('If the account is eligible, check its email for a verification code.');}
+    else {const {error}=await client.auth.verifyOtp({email:email.trim(),token:code.trim(),type:'email'});if(error)throw error;
+      const result=await client.rpc('practice_pal_home_admin_recovery',{p_parent:parent});if(result.error)throw result.error;
+      setDone(true);setMessage('Recovery completed. Sign in again with your existing family password and create new passwords.');}
+  }catch{setMessage('Recovery could not be completed. Check the code, request a new one, or contact support.');}finally{if(sent)await client.auth.signOut({scope:'local'});setBusy(false);}}
+  return <main style={style.page}><section style={{...style.card,maxWidth:460,margin:'40px auto'}}><h1>Administrator Recovery</h1><p>For registered platform administrators only. Verify your email to reset your own administrator password.</p>{!done&&<form onSubmit={submit}><FormField id="recoverEmail" label="Administrator email"><input id="recoverEmail" type="email" required disabled={sent||busy} value={email} onChange={e=>setEmail(e.target.value)} style={style.input}/></FormField>{sent&&<><FormField id="recoverCode" label="Email verification code"><input id="recoverCode" required autoComplete="one-time-code" inputMode="numeric" value={code} onChange={e=>setCode(e.target.value)} style={style.input}/></FormField><label><input type="checkbox" checked={parent} onChange={e=>setParent(e.target.checked)}/> Also reset Parent Mode for my own family</label><p>Existing unlock sessions will be revoked.</p></>}<button disabled={busy} style={style.button}>{sent?'Verify and reset':'Send verification code'}</button></form>}{message&&<p role="status">{message}</p>}<button disabled={busy} style={style.secondary} onClick={onClose}>Back to sign in</button></section></main>;
+}
+
 export default function App() {
   const [theme,setTheme]=useState(()=>{try{return localStorage.getItem('practice_pal_theme')==='dark'?'dark':'light';}catch{return 'light';}});
   useEffect(()=>{let el=document.getElementById('practice-pal-theme-css');if(!el){el=document.createElement('style');el.id='practice-pal-theme-css';document.head.appendChild(el);}el.textContent=themeCss;document.documentElement.dataset.practicePalTheme=theme;try{localStorage.setItem('practice_pal_theme',theme);}catch{}},[theme]);
   const themeButton=<button type="button" style={style.secondary} onClick={()=>setTheme(v=>v==='dark'?'light':'dark')}>{theme==='dark'?'☀️ Light Mode':'🌙 Dark Mode'}</button>;
+  const [homeRecovery,setHomeRecovery]=useState(false);
   const [session,setSession]=useState(null),[authLoading,setAuthLoading]=useState(true);
   const [activationSetup,setActivationSetup]=useState(false),[activationCode,setActivationCode]=useState(''),[activationError,setActivationError]=useState('');
   const [registerMode,setRegisterMode]=useState(false),[registerEmail,setRegisterEmail]=useState(''),[registerPassword,setRegisterPassword]=useState(''),[registerMessage,setRegisterMessage]=useState('');
@@ -643,6 +656,7 @@ export default function App() {
     {registerMessage&&<p role="status">{registerMessage}</p>}
     <button style={style.secondary} onClick={()=>{setRegisterMode(false);setRegisterMessage('');}}>Back to sign in</button>
   </section></main>;
+  if(homeRecovery)return <HomeAdminRecovery onClose={()=>{setHomeRecovery(false);window.location.reload();}}/>;
   if(authLoading||transitioning)return <main style={style.page}>Preparing Practice Pal securely...</main>;
   if(session?.user?.is_anonymous)return <StudentPortal onReturn={returnToParent} theme={theme} onThemeChange={setTheme}/>;
   if(session&&screen==='parent-dashboard'&&!parentUnlocked)return <main style={style.page}><section style={style.card}><p>Parent Mode is locked or has expired.</p><button type="button" style={style.button} onClick={()=>setScreen('parent-login')}>Unlock Parent Mode</button></section></main>;
@@ -652,7 +666,7 @@ export default function App() {
       <section style={style.card}><h2>🎹 Student</h2><p>Choose your profile and enter your PIN.</p><button style={style.button} onClick={enterStudentMode}>Student Practice</button></section>
       <section style={style.card}><h2>🛡️ Parent</h2><p>Enter the separate parent password.</p><button style={style.button} onClick={()=>{setAuthError('');setScreen('parent-login');}}>Unlock Parent Dashboard</button></section>
     </div>{authError&&<p role="alert" style={{color:palette.red}}>{authError}</p>}
-    <button style={style.secondary} onClick={signOut}>Sign Out of Family</button>
+    <button style={style.secondary} onClick={signOut}>Sign Out of Family</button> {platformAdmin&&<button style={style.secondary} onClick={()=>setHomeRecovery(true)}>Administrator Recovery</button>}
   </section></main>;
   if(session&&screen==='parent-login')return <main style={{...style.page,display:'grid',placeItems:'center'}}><section style={{...style.card,maxWidth:440,width:'100%'}}>
     {themeButton}<h1>🔒 {parentConfigured===false?'Create Parent Password':'Unlock Parent Dashboard'}</h1>
@@ -670,7 +684,7 @@ export default function App() {
       <FormField label="Family email" id="email"><input id="email" type="email" autoComplete="email" required style={style.input} value={email} onChange={e=>setEmail(e.target.value)}/></FormField>
       <FormField label="Family password" id="password"><input id="password" type="password" autoComplete="current-password" required style={style.input} value={password} onChange={e=>setPassword(e.target.value)}/></FormField>
       <button type="submit" style={style.button}>Continue to Welcome Screen</button>
-    </form>{authError&&<p role="alert" style={{color:palette.red}}>{authError}</p>}<p><button type="button" style={style.secondary} onClick={()=>setRegisterMode(true)}>Register with activation code</button></p>
+    </form>{authError&&<p role="alert" style={{color:palette.red}}>{authError}</p>}<p><button type="button" style={style.secondary} onClick={()=>setRegisterMode(true)}>Register with activation code</button></p><p><button type="button" style={style.secondary} onClick={()=>setHomeRecovery(true)}>Administrator Recovery</button></p>
   </section></main>;
   if(screen!=='parent-dashboard'||!parentUnlocked)return <main style={style.page}>Parent access required.</main>;
 
